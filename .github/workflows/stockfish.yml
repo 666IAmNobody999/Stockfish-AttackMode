@@ -1,4 +1,4 @@
-name: Stockfish Universal Build
+name: Stockfish
 
 on:
   push:
@@ -9,48 +9,48 @@ on:
   workflow_dispatch:
 
 jobs:
-  Windows-x86-64-universal:
+  Stockfish-x86-64:
     name: Windows-x86-64-universal
-    runs-on: windows-2022
+    runs-on: windows-latest
+    env:
+      ARCH: x86-64-universal
+      COMP: clang
+      EXE: stockfish-windows-x86-64-universal.exe
     defaults:
       run:
+        working-directory: src
         shell: msys2 {0}
 
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      - uses: actions/checkout@v7
 
       - name: Setup MSYS2 and install required packages
         uses: msys2/setup-msys2@v2
         with:
-          msystem: mingw64
-          install: mingw-w64-x86_64-gcc make git
-
-      - name: Upgrade GCC to latest
-        run: |
-          pacman --noconfirm -Sy mingw-w64-x86_64-gcc mingw-w64-x86_64-gcc-libs mingw-w64-x86_64-zlib mingw-w64-x86_64-mpc
-          g++ --version
+          msystem: clang64
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-llvm-tools
+            mingw-w64-clang-x86_64-compiler-rt
+            make git
 
       - name: Setup Intel SDE
-        uses: petarpetrovt/setup-sde@v7.0
-        with:
-          environmentVariableName: SDE_DIR
-          sdeVersion: 10.13.1
+        uses: petarpetrovt/setup-sde@v6.0
 
-      - name: Build universal PGO binary
+      - name: Compile universal PGO build
         run: |
-          SDE_PATH=$(cygpath "$SDE_DIR")
-          make -j$(nproc) -C src ARCH=x86-64-universal profile-build RUN_PREFIX="$SDE_PATH/sde.exe -future --"
-          strip src/stockfish.exe
-          mv src/stockfish.exe stockfish-windows-x86-64-universal.exe
+          SDE="$(cygpath -u "$SDE_PATH")/sde.exe"
+          BUILD=stockfish-build.exe
+          make -j4 profile-build EXE=$BUILD RUN_PREFIX="$SDE -future --"
+          make strip EXE=$BUILD
+          cp "$BUILD" "../$EXE"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: stockfish-windows-x86-64-universal.exe
-          path: stockfish-windows-x86-64-universal.exe
+          name: ${{ env.EXE }}
+          path: ${{ env.EXE }}
 
-  Android-universal:
+  Stockfish-Android:
     name: Android-${{ matrix.config.arch }}-universal
     runs-on: ubuntu-latest
     strategy:
@@ -65,19 +65,23 @@ jobs:
       ARCH: ${{ matrix.config.arch }}-universal
       COMP: ndk
       EXE: stockfish-android-${{ matrix.config.arch }}-universal
+      LDFLAGS: "-static -Wno-unused-command-line-argument"
+    defaults:
+      run:
+        working-directory: src
 
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      - uses: actions/checkout@v7
 
-      - name: Install Android NDK
+      - name: Install NDK
         run: |
           NDKV="28.2.13676358"
-          ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
+          ANDROID_ROOT=/usr/local/lib/android
+          ANDROID_SDK_ROOT=$ANDROID_ROOT/sdk
           SDKMANAGER=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
           echo "y" | $SDKMANAGER "ndk;$NDKV"
-          ANDROID_NDK_BIN=$ANDROID_SDK_ROOT/ndk/$NDKV/toolchains/llvm/prebuilt/linux-x86_64/bin
+          ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/$NDKV
+          ANDROID_NDK_BIN=$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin
           echo "ANDROID_NDK_BIN=$ANDROID_NDK_BIN" >> $GITHUB_ENV
 
       - name: Install QEMU user mode
@@ -88,54 +92,56 @@ jobs:
 
       - name: Setup Intel SDE
         if: matrix.config.runner == 'sde'
-        uses: petarpetrovt/setup-sde@v7.0
-        with:
-          environmentVariableName: SDE_DIR
-          sdeVersion: 10.13.1
+        uses: petarpetrovt/setup-sde@v6.0
 
-      - name: Build universal PGO binary
+      - name: Compile universal PGO build
         run: |
-          export PATH="${{ env.ANDROID_NDK_BIN }}:$PATH"
+          export PATH=${{ env.ANDROID_NDK_BIN }}:$PATH
           if [ "${{ matrix.config.runner }}" = "qemu" ]; then
             PREFIX="qemu-aarch64 -cpu max"
           else
-            PREFIX="$SDE_DIR/sde -future --"
+            PREFIX="$SDE_PATH/sde64 -future --"
           fi
-          make -j$(nproc) -C src ARCH=$ARCH COMP=ndk OBJCOPY=llvm-objcopy profile-build RUN_PREFIX="$PREFIX"
-          llvm-strip src/stockfish
-          mv src/stockfish "$EXE"
+          make -j4 profile-build EXE=stockfish-build RUN_PREFIX="$PREFIX"
+          make strip EXE=stockfish-build
+          cp stockfish-build "../$EXE"
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.EXE }}
           path: ${{ env.EXE }}
 
-  Bundle:
-    name: Stockfish-Universal-Bundle
-    runs-on: ubuntu-latest
-    needs: [Windows-x86-64-universal, Android-universal]
+  Stockfish:
+    name: Stockfish
+    runs-on: ubuntu-slim
+    needs: [Stockfish-x86-64, Stockfish-Android]
 
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           pattern: stockfish-*
           path: Artifacts
 
-      - name: Collect binaries
-        run: |
-          mkdir -p release
-          cp Artifacts/stockfish-*/* release/
-          ls -lh release/
+      - name: Put binaries into release root
+        run: cp Artifacts/stockfish-*/* .
 
       - uses: actions/upload-artifact@v7
         with:
           name: Stockfish-Universal
-          path: release/
+          path: |
+            stockfish-*
+            AUTHORS
+            CONTRIBUTING.md
+            Copying.txt
+            README.md
+            Top CPU Contributors.txt
 
-  Release:
+  Stockfish-release:
     name: Create draft release
     runs-on: ubuntu-latest
-    needs: [Bundle]
+    needs: [Stockfish]
     if: startsWith(github.ref, 'refs/tags/Stockfish-')
     permissions:
       contents: write
@@ -149,7 +155,7 @@ jobs:
       - name: Install 7-Zip
         run: sudo apt-get update && sudo apt-get install -y p7zip-full
 
-      - name: Package archive
+      - name: Package release archive
         run: |
           VERSION="${GITHUB_REF_NAME#Stockfish-}"
           (cd release && 7z a "../Stockfish-Universal.${VERSION}.7z" ./*)
@@ -166,7 +172,7 @@ jobs:
             gh release create "${GITHUB_REF_NAME}" \
               --repo "${{ github.repository }}" \
               --draft \
-              --title "Stockfish Universal ${VERSION}" \
+              --title "Stockfish-AttackMode ${VERSION}" \
               --generate-notes \
               "Stockfish-Universal.${VERSION}.7z"
           fi
