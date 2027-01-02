@@ -1,6 +1,6 @@
 /*
   Stockfish, a UCI chess playing engine derived from Glaurung 2.1
-  Copyright (C) 2004-2026 The Stockfish developers (see AUTHORS file)
+  Copyright (C) 2004-2027 The Stockfish developers (see AUTHORS file)
 
   Stockfish is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -1422,6 +1422,7 @@ Value Search::Worker::search(
     (ss + 2)->cutoffCnt = 0;
     (ss + 1)->priorNMPFailHigh = 0;
     ss->evalRecord             = VALUE_NONE;
+    ss->siblingGain            = (ss - 2)->siblingGain;
 
     bestValue = -VALUE_INFINITE;
     maxValue  = VALUE_INFINITE;
@@ -1595,6 +1596,17 @@ Value Search::Worker::search(
     if ((ss - 1)->currentMove.is_ok() && !(ss - 1)->inCheck && !priorCapture)
     {
         int evalDiff = std::clamp(-staticEvalDiff, -191, 177) + 60;
+
+        // Judge the move against its siblings, as a pending threat can make every
+        // move lose eval. The running average of the siblings starts from the one
+        // two plies earlier.
+        const int baseline = (ss - 1)->siblingGain;
+        (ss - 1)->siblingGain += (evalDiff - baseline) / 4;
+        evalDiff -= baseline;
+
+        if ((ss - 2)->currentMove.is_ok())
+            (*(ss - 2)->continuationHistory)[pos.piece_on(prevSq)][prevSq] << evalDiff * 4 + 112;
+
         mainHistory[~us][(ss - 1)->currentMove.raw()] << evalDiff * 10;
         if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
             && (ss - 1)->currentMove.type_of() != PROMOTION)
@@ -1647,7 +1659,7 @@ Value Search::Worker::search(
             if (nmpMinPly || depth < 16)
             {
                 ++ss->priorNMPFailHigh;
-                return nullValue;
+                return std::max(nullValue, ss->staticEval);
             }
 
             // Recursive verification is not allowed
@@ -1680,6 +1692,14 @@ Value Search::Worker::search(
     // (*Scaler) Making IIR more aggressive scales poorly.
     if (!allNode && depth >= 6 && !ttData.move)
         depth--;
+
+    for (PieceType pt = PAWN; pt <= KING; ++pt)
+        for (Square s : {SQ_A1, SQ_A5})
+        {
+            prefetch(&sharedHistory.pawn_entry(pos)[make_piece(us, pt)][s]);
+            prefetch(&(*(ss - 1)->continuationHistory)[make_piece(us, pt)][s]);
+            prefetch(&(*(ss - 2)->continuationHistory)[make_piece(us, pt)][s]);
+        }
 
     // Step 12. ProbCut
     // If we have a good enough capture (or queen promotion) and a reduced search
@@ -1874,8 +1894,7 @@ moves_loop:  // When in check, search starts here
             && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
             && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos) && !seekMate)
         {
-            Value singularBeta =
-              ttData.value - (947 * depth + 970 * (ss->ttPv && !PvNode) * depth) / 1024;
+            Value singularBeta  = ttData.value - (947 + 970 * (ss->ttPv && !PvNode)) * depth / 1024;
             Depth singularDepth = newDepth / 2;
 
             ss->excludedMove = move;
@@ -1908,10 +1927,8 @@ moves_loop:  // When in check, search starts here
 
                 if (!ss->inCheck && value > ss->staticEval)
                 {
-                    const int bonus =
-                      std::clamp(int(value - ss->staticEval) * 704 / 1024,
-                                 -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
-                    update_correction_history(pos, ss, *this, 1098 * bonus / 1024);
+                    const int bonus = std::min((value - ss->staticEval) * 755 / 1024, 274);
+                    update_correction_history(pos, ss, *this, bonus);
                 }
 
                 return value;
@@ -2035,7 +2052,7 @@ moves_loop:  // When in check, search starts here
 
             // If expected reduction is high, we reduce search depth here
             value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha,
-                                   newDepth - (r > 5114) - (r > 5309 && newDepth > 2), !cutNode);
+                                   newDepth - (r > 5210) * (1 + (newDepth > 2)), !cutNode);
         }
 
         // Step 20. For PV nodes only, do a full PV search on the first move
@@ -2632,9 +2649,7 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
     static constexpr std::array<ConthistBonus, 5> conthist_bonuses = {
       {{1, 511}, {2, 345}, {3, 151}, {4, 257}, {6, 203}}};
 
-    // Multipliers for positive history consistency
-    constexpr int CMHCMultipliers[] = {95, 98, 113, 108, 123, 119};
-    int           positiveCount     = 0;
+    int positiveCount = 0;
 
     for (const auto [i, weight] : conthist_bonuses)
     {
@@ -2648,7 +2663,8 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
             if (historyEntry > 0)
                 positiveCount++;
 
-            int multiplier = CMHCMultipliers[positiveCount];
+            // Scale up the update for consistently positive history
+            const int multiplier = 96 + 5 * positiveCount;
             historyEntry << bonus * weight * multiplier / 65536 + 73 * (i < 2);
         }
     }

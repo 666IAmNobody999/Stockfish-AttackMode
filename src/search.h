@@ -1,6 +1,6 @@
 /*
   Stockfish, a UCI chess playing engine derived from Glaurung 2.1
-  Copyright (C) 2004-2026 The Stockfish developers (see AUTHORS file)
+  Copyright (C) 2004-2027 The Stockfish developers (see AUTHORS file)
 
   Stockfish is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -104,6 +104,7 @@ struct Stack {
     int                       reduction;
     int                       priorNMPFailHigh;
     Value                     evalRecord;
+    int                       siblingGain;
 };
 
 
@@ -247,10 +248,10 @@ constexpr bool human_like(AttackMode m) {
 }
 
 // Internal evaluation (side-to-move units) from which Bare King shaping starts.
-// Scaled for Stockfish's WDL anchor (a ~ 304): 440 ~ +145 cp (~90% win rate).
-constexpr Value Threshold      = 440;
-constexpr Value PieceBonus     = 360;
-constexpr Value EarlyMateBonus = 290;
+// Scaled for Stockfish's WDL anchor (a ~ 277): 400 ~ +144 cp (~90% win rate).
+constexpr Value Threshold      = 400;
+constexpr Value PieceBonus     = 330;
+constexpr Value EarlyMateBonus = 265;
 
 // Forced Draw: MultiPV lines examined and upper target bound (cp).
 constexpr usize DrawMultiPV  = 6;
@@ -263,9 +264,9 @@ constexpr int   DrawTargetCp = 50;
 // maxDrop = clamp(bestCp - HumanMinRemainingCp, 50, HumanMaxDrop), preferring
 // the smallest drop and never dropping below HumanMinRemainingCp (+100 cp, >=50% win).
 constexpr usize HumanMultiPV        = 6;
-constexpr int   HumanChance         = 5;
+constexpr int   HumanChance         = 4;
 constexpr int   HumanMinAdvantage   = 150;
-constexpr int   HumanMinDrop        = 35;
+constexpr int   HumanMinDrop        = 50;
 constexpr int   HumanMaxDrop        = 150;
 constexpr int   HumanMinRemainingCp = 100;
 
