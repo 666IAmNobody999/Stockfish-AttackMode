@@ -266,7 +266,7 @@ constexpr int   DrawTargetCp = 50;
 // if PV2..PV6 are all tightly clustered below HumanMinDrop, falls back to the
 // largest drop >= HumanFallbackMinDrop (15 cp), never dropping below +100 cp.
 constexpr usize HumanMultiPV         = 6;
-constexpr int   HumanChance          = 4;
+constexpr int   HumanChance          = 5;
 constexpr int   HumanMinAdvantage    = 150;
 constexpr int   HumanMinDrop         = 30;
 constexpr int   HumanFallbackMinDrop = 15;
