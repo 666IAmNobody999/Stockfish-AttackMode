@@ -261,14 +261,19 @@ constexpr int   DrawTargetCp = 50;
 // Starting from HumanMinAdvantage (+150 cp, ~92.5% win rate), with 1/HumanChance
 // probability (and a pity timer forcing on the HumanChance-th eligible move),
 // plays a searched root move worse by [HumanMinDrop .. maxDrop] cp, where
-// maxDrop = clamp(bestCp - HumanMinRemainingCp, 50, HumanMaxDrop), preferring
-// the smallest drop and never dropping below HumanMinRemainingCp (+100 cp, >=50% win).
-constexpr usize HumanMultiPV        = 6;
-constexpr int   HumanChance         = 4;
-constexpr int   HumanMinAdvantage   = 150;
-constexpr int   HumanMinDrop        = 50;
-constexpr int   HumanMaxDrop        = 150;
-constexpr int   HumanMinRemainingCp = 100;
+// maxDrop = clamp(bestCp - HumanMinRemainingCp, HumanMinDrop, maxCap) (180 cp,
+// or 220 cp above +400 cp), preferring the largest drop in the primary window;
+// if PV2..PV6 are all tightly clustered below HumanMinDrop, falls back to the
+// largest drop >= HumanFallbackMinDrop (15 cp), never dropping below +100 cp.
+constexpr usize HumanMultiPV         = 6;
+constexpr int   HumanChance          = 4;
+constexpr int   HumanMinAdvantage    = 150;
+constexpr int   HumanMinDrop         = 30;
+constexpr int   HumanFallbackMinDrop = 15;
+constexpr int   HumanMaxDrop         = 180;
+constexpr int   HumanBigAdvThreshold = 400;
+constexpr int   HumanBigAdvMaxDrop   = 220;
+constexpr int   HumanMinRemainingCp  = 100;
 
 // Draw play (Human-like* from move 30, and Forced Draw): within 0..DrawPlayMaxCp,
 // pick a random move weighted towards repetition draws and captures.

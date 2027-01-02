@@ -1110,19 +1110,25 @@ bool Search::Worker::iterative_deepening() {
 
     // Human-like (Scheme B — adaptive drop window for Stockfish WDL):
     // Above HumanMinAdvantage (+150 cp), with 1/HumanChance probability (plus pity timer),
-    // play a searched root move worse by [minDropCp .. maxDropCp], where maxDrop scales
-    // with advantage via clamp(bestCp - 100, 50, 150) and never drops below +100 cp.
+    // play a searched root move worse by [minDropCp .. maxDropCp] (preferring the largest
+    // drop; maxDrop scales up to 180 cp, or 220 cp above +400 cp). If PV2..PV6 are all
+    // tightly clustered below minDropCp, fall back to the largest drop >= fallbackMinCp.
     if (Attack::human_like(attackMode) && !(mainThread && mainThread->ponder) && !killerMissedNow
         && is_mainthread() && !skill.enabled() && rootMoves[0].score != -VALUE_INFINITE
         && !rootMoves[0].inexactUpper && !is_decisive(rootMoves[0].score))
     {
         static PRNG rng(u64(now()) | 1);
 
-        const int  bestCp     = UCIEngine::to_cp(rootMoves[0].score, rootPos);
-        const bool shaped     = Attack::bare_king(attackMode) && rootMoves[0].score >= Attack::Threshold;
-        const int  rawMaxDrop = std::clamp(bestCp - Attack::HumanMinRemainingCp, 50, Attack::HumanMaxDrop);
-        const int  minDropCp  = shaped ? Attack::HumanMinDrop / 2 : Attack::HumanMinDrop;
-        const int  maxDropCp  = shaped ? rawMaxDrop / 2 : rawMaxDrop;
+        const int  bestCp        = UCIEngine::to_cp(rootMoves[0].score, rootPos);
+        const bool shaped        = Attack::bare_king(attackMode) && rootMoves[0].score >= Attack::Threshold;
+        const int  maxCap        = bestCp > Attack::HumanBigAdvThreshold ? Attack::HumanBigAdvMaxDrop
+                                                                         : Attack::HumanMaxDrop;
+        const int  rawMaxDrop    = std::clamp(bestCp - Attack::HumanMinRemainingCp,
+                                              Attack::HumanMinDrop, maxCap);
+        const int  minDropCp     = shaped ? Attack::HumanMinDrop / 2 : Attack::HumanMinDrop;
+        const int  fallbackMinCp = shaped ? Attack::HumanFallbackMinDrop / 2
+                                          : Attack::HumanFallbackMinDrop;
+        const int  maxDropCp     = shaped ? rawMaxDrop / 2 : rawMaxDrop;
 
         int&       missed = main_manager()->humanMissed;
         const bool forced = missed >= Attack::HumanChance - 1;
@@ -1159,8 +1165,10 @@ bool Search::Worker::iterative_deepening() {
         if (bestCp > Attack::HumanMinAdvantage && !blocked
             && (forced || rng.rand<unsigned>() % Attack::HumanChance == 0))
         {
-            usize chosen  = 0;
-            int   minDrop = maxDropCp + 1;
+            usize chosen       = 0;
+            int   bestDrop     = -1;
+            usize fallback     = 0;
+            int   fallbackDrop = -1;
             for (usize i = 1; i < multiPV; ++i)
             {
                 const Value v =
@@ -1172,14 +1180,25 @@ bool Search::Worker::iterative_deepening() {
                     continue;
                 const int candCp = UCIEngine::to_cp(v, rootPos);
                 const int drop   = bestCp - candCp;
-                if (drop >= minDropCp && drop < minDrop
-                    && (shaped || candCp >= Attack::HumanMinRemainingCp)
-                    && !(hangs && still_hangs(rootMoves[i].pv[0])))
+                if (drop > maxDropCp || (!shaped && candCp < Attack::HumanMinRemainingCp)
+                    || (hangs && still_hangs(rootMoves[i].pv[0])))
+                    continue;
+                if (drop >= minDropCp)
                 {
-                    minDrop = drop;
-                    chosen  = i;
+                    if (drop > bestDrop)
+                    {
+                        bestDrop = drop;
+                        chosen   = i;
+                    }
+                }
+                else if (drop >= fallbackMinCp && drop > fallbackDrop)
+                {
+                    fallbackDrop = drop;
+                    fallback     = i;
                 }
             }
+            if (!chosen)
+                chosen = fallback;
             if (chosen)
             {
                 RootMove& rm = rootMoves[chosen];
